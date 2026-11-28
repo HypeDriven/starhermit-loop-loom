@@ -56,7 +56,6 @@ export function loadSfx(): void {
     const list = loaded.filter((c) => c !== null);
     if (list.length) moveBank = new SoundBank({ clips: list, bus: "effects", gain: LEVEL.effects });
   });
-  void renderBeds().catch((e: unknown) => console.warn(`audio render: ${String(e)}`));
 }
 
 /** A game event's sample (once loaded) and its caption. */
@@ -126,7 +125,17 @@ export function startRound(getProgress: () => number): void { progress = getProg
 export function setSuspended(on: boolean): void { suspended = on; }
 
 /** Each frame once the mixer runs: the room tone by state and the pad's next step by mixer time. */
+let __bedsStarted = false;
+function startBeds(): void {
+  if (__bedsStarted) return;
+  __bedsStarted = true;
+  void (async () => {
+    void renderBeds().catch((e: unknown) => console.warn(`audio render: ${String(e)}`));
+  })();
+}
+
 export function update(): void {
+  startBeds();
   if (context.state !== "running") return;
   if (!roomTone) return;
   try {
