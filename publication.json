@@ -12,7 +12,7 @@
     "metadataSource": "starhermit.txt",
     "createdAt": "2026-09-01T07:01:03.158138+00:00",
     "coverArtSource": "manifest",
-    "coverArtUpdatedAt": "2026-11-28T15:43:47.40463+00:00",
+    "coverArtUpdatedAt": "2026-12-01T20:06:01.200698+00:00",
     "submittedByUserId": "2712e04e-461b-4d23-81ae-e40b429128a8",
     "submittedByUsername": "starhermit",
     "hosting": {
@@ -22,9 +22,9 @@
       "pinnedCommitSha": null,
       "deployedCommitSha": null,
       "deployError": null,
-      "deployedAt": "2026-11-28T15:43:47.395162+00:00",
+      "deployedAt": "2026-12-01T20:06:01.188977+00:00",
       "externalLaunchUrl": null,
-      "engineVersion": "1.53.0",
+      "engineVersion": "1.55.0",
       "deployWarning": null
     },
     "description": "Move matching yarn loops between pegs until every peg holds a single color.",
@@ -36,19 +36,19 @@
     "links": [],
     "isDisabled": false
   },
-  "publishedAt": "2026-11-28T15:43:47.646Z",
-  "sourceCommit": "a35f497b4f96b1c28e1e12008cd66a1d6ff22f54",
-  "bytesReceived": 2391937,
-  "archiveSha256": "7c90cf022e13411a0a42aaad4e5cc4f420e8494ea0ca777cc3e960da66a75fbe",
+  "publishedAt": "2026-12-01T20:06:02.107Z",
+  "sourceCommit": "f1020143e4a2771ede1b089b6f1bea94a79ba300",
+  "bytesReceived": 2391943,
+  "archiveSha256": "113d80f696a96d57ed1161d8fb08ddfeeab77c28599c5beb779f55befd1cd6d6",
   "indexSha256": "c86c9beee3eea59850cb3e5a8039af309e4567ef5e4cf7b8523e4c6828f0f7cb",
   "result": {
     "clientPublished": true,
     "serverImageLoaded": false,
     "imageDigest": null,
-    "bytesReceived": 2391937,
+    "bytesReceived": 2391943,
     "mode": "replace",
     "filesRemoved": 0,
-    "engineVersion": "1.53.0",
+    "engineVersion": "1.55.0",
     "deployWarning": null
   },
   "liveVerification": {
