@@ -81,18 +81,30 @@ export const ACHIEVEMENTS = [
   { id: 'long_term_loom', name: 'Hundred Hands', text: 'Complete 100 rounds in total.' },
 ];
 
-function checksum(obj) {
-  const s = JSON.stringify(obj);
+function hashProgress(s) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
   return h >>> 0;
 }
 
+function checksum(data) {
+  return hashProgress(JSON.stringify(data, (_key, value) => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+  }));
+}
+
+function readProgress(doc) {
+  if (!doc || doc.version !== 1 || !doc.data || typeof doc.data !== 'object' || Array.isArray(doc.data)) return null;
+  // The engine may reorder object keys when it reads a save. Preexisting
+  // browser saves can also still carry the original insertion-order checksum.
+  return doc.sum === checksum(doc.data) || doc.sum === hashProgress(JSON.stringify(doc.data)) ? doc.data : null;
+}
+
 export function loadProgress() {
-  const def = { version: 1, journeyUnlocked: 0, journeyDone: {}, lessonsDone: {}, dailyDays: [], achievements: {}, roundsCompleted: 0, bestScores: {} };
+  const def = { version: 1, journeyUnlocked: 0, journeyDone: {}, lessonsDone: {}, knitDone: {}, dailyDays: [], achievements: {}, roundsCompleted: 0, bestScores: {} };
   const doc = lsGet(LS.progress, null);
-  if (!doc || doc.version !== 1 || doc.sum !== checksum(doc.data)) return def;
-  return Object.assign(def, doc.data);
+  return Object.assign(def, readProgress(doc));
 }
 export function saveProgress(data) {
   const d = Object.assign({ version: 1 }, data, { version: 1 });
@@ -115,8 +127,8 @@ export class Session {
     this.mode = (opts && opts.mode) || 'practice';
     this.assists = (opts && opts.assists) || {};
     this.state = rules.createState({
-      pegs: record.pegs, cap: record.cap, colors: record.colors,
-      seed: record.seed, moveLimit: record.moveLimit,
+      pegs: record.pegs, cap: record.cap, capacities: record.capacities, colors: record.colors,
+      seed: record.seed, moveLimit: record.moveLimit, knit: record.knit,
     });
     this.commands = [];       // ordered input log (replay envelope)
     this.seenCmdIds = new Set();
@@ -147,21 +159,26 @@ export class Session {
       this.hashTrail.push(rules.hashState(this.state));
       return { ok: true, state: this.state };
     }
-    if (cmd.type === 'move') {
-      const from = cmd.from | 0, to = cmd.to | 0;
+    if (cmd.type === 'move' || cmd.type === 'rack-store' || cmd.type === 'rack-mount' || cmd.type === 'shuffle') {
+      const entry = cmd.type === 'move' ? { id: cmd.id, type: cmd.type, from: cmd.from | 0, to: cmd.to | 0 }
+        : { id: cmd.id, type: cmd.type, peg: cmd.peg };
       const before = this.state;
-      const r = rules.applyMove(before, from, to);
+      const shuffleAllowed = (this.mode === 'practice' && this.record.id.startsWith('practice-')) || (this.mode === 'knit' && !!this.record.knit);
+      const r = entry.type === 'move' ? rules.applyMove(before, entry.from, entry.to)
+        : entry.type === 'shuffle' ? (shuffleAllowed ? rules.applyShuffle(before) : { ok: false, reason: 'shuffle-unavailable' })
+        : rules.applyRack(before, entry.type, entry.peg);
       if (!r.ok) {
+        if (entry.type !== 'move') return { ok: false, reason: r.reason, state: this.state };
         this.applyCommand({ id: cmd.id, type: 'invalid' }); // persist the penalty in the replay
         return { ok: false, reason: r.reason, state: this.state };
       }
       this.seenCmdIds.add(cmd.id);
       this.snapshots.push(rules.cloneState(before));
       this.state = r.state;
-      this.commands.push({ id: cmd.id, type: 'move', from, to });
+      this.commands.push(entry);
       this.hashTrail.push(rules.hashState(this.state));
       if (this.state.status !== 'active') this.finish();
-      return { ok: true, moved: r.moved, state: this.state };
+      return { ok: true, moved: r.moved, state: this.state, effects: r.effects };
     }
     if (cmd.type === 'undo') {
       if (this.record.noUndo) return { ok: false, reason: 'undo-disabled' };
@@ -322,10 +339,7 @@ export function exportDoc() {
 // tables (de-duplicated by session) — and this device's settings.
 export function mergeDocs(remote, local) {
   const obj = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
-  const data = (doc) => {
-    const p = obj(doc).progress;
-    return p && p.version === 1 && p.data && p.sum === checksum(p.data) ? p.data : {};
-  };
+  const data = (doc) => readProgress(obj(doc).progress) ?? {};
   const a = data(remote), b = data(local);
   const maxMap = (x, y) => { const o = { ...obj(x) }; for (const [k, v] of Object.entries(obj(y))) o[k] = Math.max(Number(o[k]) || 0, Number(v) || 0); return o; };
   const earliest = (x, y) => { const o = { ...obj(x) }; for (const [k, v] of Object.entries(obj(y))) o[k] = o[k] && o[k] < v ? o[k] : v; return o; };
@@ -334,6 +348,7 @@ export function mergeDocs(remote, local) {
     journeyUnlocked: Math.max(Number(a.journeyUnlocked) || 0, Number(b.journeyUnlocked) || 0),
     journeyDone: { ...obj(a.journeyDone), ...obj(b.journeyDone) },
     lessonsDone: { ...obj(a.lessonsDone), ...obj(b.lessonsDone) },
+    knitDone: { ...obj(a.knitDone), ...obj(b.knitDone) },
     dailyDays: [...new Set([...(Array.isArray(a.dailyDays) ? a.dailyDays : []), ...(Array.isArray(b.dailyDays) ? b.dailyDays : [])])],
     achievements: earliest(a.achievements, b.achievements),
     roundsCompleted: Math.max(Number(a.roundsCompleted) || 0, Number(b.roundsCompleted) || 0),
@@ -363,8 +378,9 @@ export function mergeDocs(remote, local) {
 export function importDoc(doc) {
   if (!doc || doc.v !== 1) return false;
   let ok = false;
-  if (doc.progress && doc.progress.version === 1 && doc.progress.data && typeof doc.progress.sum === 'number') {
-    lsSet(LS.progress, doc.progress); // loadProgress re-validates the checksum
+  const progress = readProgress(doc.progress);
+  if (progress) {
+    saveProgress(progress);
     ok = true;
   }
   if (doc.settings && typeof doc.settings === 'object') { lsSet(LS.settings, doc.settings); ok = true; }
@@ -399,6 +415,10 @@ export function checkAchievements(progress, session) {
     if (session.mode === 'learn') {
       progress.lessonsDone[session.record.id] = true;
       if (Object.keys(progress.lessonsDone).length >= 4) grant('mechanic_mastery');
+    }
+    if (session.mode === 'knit' && session.record.id.startsWith('knit-layout-')) {
+      progress.knitDone ??= {};
+      progress.knitDone[session.record.id] = true;
     }
     if (session.mode === 'daily' && session.record.day != null) {
       if (!progress.dailyDays.includes(session.record.day)) progress.dailyDays.push(session.record.day);

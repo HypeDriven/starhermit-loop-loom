@@ -3,6 +3,7 @@
 // progress and scores, and the game options carried over (node --test).
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { fnv1a } from '../src/rules.js';
 
 const store = new Map();
 globalThis.localStorage = {
@@ -65,6 +66,32 @@ test('a foreign save merges with this device\'s progress and scores', () => {
   assert.equal(localStorage.getItem('looploom.settings.v1'), null);
   // Merging again changes nothing (no save loop).
   assert.ok(save.sameData(session.mergeDocs(merged, session.exportDoc()), session.exportDoc()));
+});
+
+test('engine key reordering preserves Journey and Knit collection progress on reload', () => {
+  store.clear();
+  const progress = session.loadProgress();
+  progress.journeyUnlocked = 47;
+  progress.journeyDone = { 'journey-48': true, 'journey-2': true };
+  progress.knitDone = { 'knit-layout-239': true, 'knit-layout-1': true };
+  session.saveProgress(progress);
+  const doc = JSON.parse(JSON.stringify(session.exportDoc(), (_key, value) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]))
+      : value));
+  store.clear();
+  assert.ok(session.importDoc(doc));
+  assert.deepEqual(session.loadProgress(), progress);
+  assert.deepEqual(session.mergeDocs(doc, null).progress.data.knitDone, progress.knitDone);
+});
+
+test('a valid insertion-order save from an earlier release still imports', () => {
+  store.clear();
+  const data = { version: 1, journeyUnlocked: 2, journeyDone: { 'journey-1': true } };
+  const progress = { version: 1, data, sum: fnv1a(JSON.stringify(data)) };
+  assert.ok(session.importDoc({ v: 1, progress }));
+  assert.equal(session.loadProgress().journeyUnlocked, 2);
+  assert.notEqual(session.exportDoc().progress.sum, progress.sum);
 });
 
 test('the round clock is injectable', () => {

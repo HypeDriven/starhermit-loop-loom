@@ -35,14 +35,14 @@ import { frame } from "starhermit:engine";
 import { requestRebind } from "starhermit:input";
 import * as draw from "starhermit:draw";
 import * as ui from "starhermit:ui";
-import { Content, Sess } from "./game.ts";
+import { Content, Rules, Sess } from "./game.ts";
 import { account, N, T } from "./i18n.ts";
 import * as platform from "./platform.ts";
 import * as render from "./render.ts";
 import {
-  app, back, boardDescription, cameraReset, canUndo, click, closeHelp, closeSettings, colorName, copyInvite, doHint, doUndo,
+  app, back, boardDescription, cameraReset, canShuffle, canUndo, click, closeHelp, closeSettings, collectionUnlocked, colorName, copyInvite, doHint, doShuffle, doUndo,
   focusPeg, hasSnapshot, keysFor, leaderboardLine, leaveRound, leaveToTitle, legalTargets, MODE_NAMES, next, nextLabel,
-  objectiveText, onPegChosen, openHelp, openModes, openSettings, options, play, playChallenge, playChase, playDaily, playJourney,
+  objectiveText, onPegChosen, onRackChosen, openCollection, openHelp, openModes, openSettings, options, play, playChallenge, playChase, playDaily, playJourney, playKnit, playKnitLayout,
   playLearn, playPractice, pointerActivation, progress, recordTitle, replayTutorial, restart, resumeSaved, retry, setDifficulty, settleAnim, signIn,
   startRound, statusText, togglePause, type Screen,
 } from "./main.ts";
@@ -109,7 +109,7 @@ function heading(cls: string, text: string, width: number, id?: string, center =
 function drawScreensImmediate(): void {
   const L = layoutNow();
   const f = frame();
-  render.setBottomBand(app.screen === "play" ? bottomBand(L) / L.lh : 0);
+  render.setPlayfieldBands(app.screen === "play" ? bottomBand(L) / L.lh : 0, app.screen === "play" && L.desktop ? 2 * (240 + PAD + 8) / L.lw : 0);
   const menu = app.state === "boot" || app.state === "title" || app.state === "mode-select";
   // The menu backdrop (index.html #backdrop): the atelier key art behind the menus, never over a round.
   if (menu) draw.box(0, 0, f.width, f.height, hc() ? "backdrop-plain" : "backdrop");
@@ -117,6 +117,7 @@ function drawScreensImmediate(): void {
     case "title": page("title", L, titleScreen, 560); break;
     case "modes": page("modes", L, modesScreen, 560); break;
     case "setup": page("setup", L, setupScreen, 560); break;
+    case "collection": page("collection", L, collectionScreen, 560); break;
     case "pause": page("pause", L, pauseScreen, 420); break;
     case "settings": page("settings", L, settingsScreen, 560); break;
     case "results": page("results", L, resultsScreen, 560); break;
@@ -132,7 +133,9 @@ function drawScreensImmediate(): void {
   // Escape / Back backs out of the open overlay with the softer cue (main.js bindKeyboard).
   if (ui.back() && !fresh(1)) {
     const close: Partial<Record<Screen, () => void>> = {
-      help: closeHelp, settings: closeSettings, modes: leaveToTitle, setup: leaveToTitle, pause: togglePause,
+      help: closeHelp, settings: closeSettings, modes: leaveToTitle,
+      setup: app.pendingRecord?.id.startsWith("knit-layout-") ? () => openCollection() : leaveToTitle,
+      pause: togglePause, collection: () => playKnit(),
     };
     const fn = close[app.screen];
     if (fn) { back(); fn(); }
@@ -194,6 +197,7 @@ function modesScreen(w: number): void {
     { id: "mode-daily", text: T("Daily — one shared loom per UTC day"), act: playDaily },
     { id: "mode-practice", text: T("Practice — unranked, undo allowed"), act: playPractice },
     { id: "mode-challenge", text: T("Challenge — constrained goals"), act: () => playChallenge(0) },
+    { id: "mode-knit", text: T("Knit pictures"), act: () => playKnit() },
     { id: "mode-chase", text: T("Score chase — leaderboards"), act: playChase },
     { id: "mode-back", text: T("Back"), style: "ghost", sound: "back", act: leaveToTitle },
   ]);
@@ -222,11 +226,38 @@ function setupScreen(w: number, L: Layout): void {
     }, { width: w, align: "center", style: "set-row" });
   } else if (mode === "challenge") {
     col("challenge-list", w, Content.CHALLENGES.map((c, i) => ({ id: `challenge-${i + 1}`, text: T(c.title) + " — " + T(c.text), act: () => playChallenge(i) })));
+  } else if (mode === "knit") {
+    if (!rec.id.startsWith("knit-layout-")) col("knit-list", w, Content.KNIT_INTRO.map((c, i) => ({ id: `knit-${i + 1}`, text: T(c.title), act: () => playKnit(i) })));
+    button({ id: "btn-knit-collection", text: T("Knit collection"), act: () => openCollection(), disabled: !collectionUnlocked() }, w);
+    if (!collectionUnlocked()) para(T("Finish Journey to open the knit collection."), w, "meta", undefined, true);
   }
   col("setup-actions", w, [
     { id: "btn-start-round", text: T("Start round"), style: "btn", act: () => startRound(rec, mode) },
-    { id: "btn-back-title", text: T("Back"), style: "ghost", sound: "back", act: leaveToTitle },
+    { id: "btn-back-title", text: T("Back"), style: "ghost", sound: "back", act: rec.id.startsWith("knit-layout-") ? () => openCollection() : leaveToTitle },
   ]);
+}
+function collectionScreen(w: number): void {
+  heading("h1", T("Knit collection"), w, "collection-title");
+  const count = Content.knitCount, size = Content.knitPageSize;
+  const first = app.knitPage * size, last = Math.min(count, first + size);
+  para(T("Pictures {first}–{last} of {total}", { first: first + 1, last, total: count }), w, "meta", "collection-range");
+  para(T("{done}/{total} completed", { done: Object.values(progress.knitDone).filter(Boolean).length, total: count }), w, "meta", "collection-progress");
+  const gap = 6;
+  const cols = Math.max(1, Math.floor((w + gap) / (63 + gap)));
+  const cw = (w - (cols - 1) * gap) / cols;
+  ui.grid("collection-grid", () => {
+    for (let n = first + 1; n <= last; n++) {
+      const done = !!progress.knitDone[`knit-layout-${n}`];
+      const label = T("Picture {n}", { n });
+      const opts: ui.ButtonOptions = { content: () => ui.style(__l10nStyle({ text: { align: "center", color: "#ffffff" } })).label(`${done ? "✓ " : ""}${n}`) };
+      if (ui.style(__l10nStyle(done ? "stage-done" : "stage"), __l10nStyle({ width: cw })).id(`picture-${n}`).button(label, opts) && !fresh(0)) { click(); playKnitLayout(n - 1); }
+    }
+  }, { columns: cols, gap, width: w });
+  flow("collection-nav", [
+    { id: "collection-previous", text: T("Previous page"), disabled: first === 0, act: () => openCollection(app.knitPage - 1) },
+    { id: "collection-next", text: T("Next page"), disabled: last === count, act: () => openCollection(app.knitPage + 1) },
+    { id: "collection-back", text: T("Back"), act: () => playKnit() },
+  ], w);
 }
 function journeyGrid(w: number, L: Layout): void {
   const gap = 6;
@@ -331,6 +362,7 @@ function resultsScreen(w: number): void {
   if (!c || !c.result || !res) return;
   const r = c.result;
   heading("h1", r.solved ? T("Loom complete!") : res.reason === "time-limit" ? T("Out of time") : T("Out of moves"), w, "result-headline");
+  if (c.state.knit) knitPicture(w, 112);
   const rows: [string, string][] = [
     [T("Completion"), String(r.completion)],
     [T("Efficiency (par {par}, {moves} moves)", { par: r.par, moves: r.moves }), String(r.efficiency)],
@@ -369,7 +401,8 @@ const PAD = 10;
 function pegSize(L: Layout): { w: number; h: number } {
   const cap = app.current?.state.cap ?? 4;
   const w = L.portrait ? 44 : 52;
-  return { w, h: Math.max(L.portrait ? 52 : 56, 12 + cap * 16 + (cap - 1) * 2) };
+  const capacityLine = app.current?.state.capacities ? 16 : 0;
+  return { w, h: Math.max(L.portrait ? 52 : 56, 12 + cap * 16 + (cap - 1) * 2) + capacityLine };
 }
 const mirrorH = (L: Layout): number => pegSize(L).h + 16;
 const trayH = 44;
@@ -378,12 +411,16 @@ function bottomBand(L: Layout): number {
   if (L.landscape) return Math.max(trayH, mirrorH(L)) + 8;
   return trayRows(L) * (trayH + 8) + 2 + mirrorH(L) + 14;
 }
-function trayRows(L: Layout): number { return L.portrait ? 1 : (lastSize.get("tray-rows") ?? 1); }
+function trayRows(L: Layout): number { return L.portrait ? (canShuffle() ? 2 : 1) : (lastSize.get("tray-rows") ?? 1); }
 
 function playScreen(L: Layout): void {
   const c = app.current;
   if (!c) return;
   hud(L);
+  if (c.state.knit && !L.desktop) {
+    const width = Math.min(L.lw - 2 * PAD, L.landscape ? 136 : 260);
+    ui.place("knitting", L.landscape ? { anchor: "top-end", x: PAD, y: 60 } : { anchor: "top", y: 62 }, () => knitPicture(width, L.landscape ? 52 : 76));
+  }
   const railTop = L.landscape ? 52 : 64;
   if (L.desktop) {
     const railH = L.lh - railTop - 76;
@@ -457,6 +494,7 @@ function leftRail(w: number): void {
   const c = app.current!;
   para(T("Objective"), w, "rail-h", "rail-objective-h");
   para(c.record.challenge ? T(c.record.challenge.text) : T("Move loops between pegs until every peg holds one color."), w, "rail-p", "rail-objective");
+  if (c.state.knit) knitPicture(w, 96);
   para(T("Par {par} · seed {seed}", { par: c.record.par, seed: (c.record.seed >>> 0).toString(16) }), w, "rail-p", "rail-progress");
   const half = (w - 8) / 2;
   ui.row("rail-row1", () => {
@@ -472,6 +510,45 @@ function leftRail(w: number): void {
     done: Object.keys(progress.journeyDone).length, total: Content.journeyCount, ach: Object.keys(progress.achievements).length,
     achTotal: Sess.ACHIEVEMENTS.length, rounds: progress.roundsCompleted,
   }), w, "rail-p", "rail-journey");
+}
+
+function knitPicture(width: number, size: number): void {
+  const c = app.current!;
+  const knit = c.state.knit, pattern = c.record.knit?.picture;
+  if (!knit || !pattern) return;
+  const palette = Content.PALETTES[options.palette] ?? Content.PALETTES.default!;
+  const remaining = c.state.colors - knit.stitched.length;
+  const next = knit.order?.[knit.stitched.length] ?? (remaining === 1
+    ? Array.from({ length: c.state.colors }, (_, color) => color).find((color) => !knit.stitched.includes(color))
+    : undefined);
+  const locations: string[] = [];
+  if (next !== undefined) {
+    const pegs = c.state.pegs.flatMap((loops, index) => loops.includes(next) ? [index + 1] : []);
+    if (pegs.length) locations.push(T("Pegs: {pegs}", { pegs: pegs.join(", ") }));
+    if (knit.rack?.loops.includes(next)) locations.push(T("Side rack"));
+  }
+  ui.column("knit-picture-wrap", () => {
+    ui.id("knit-picture").widget(T("Knitted picture"), { role: "image", size: { width: size, height: size }, draw: (r, st) => {
+      draw.roundRect(r.x, r.y, r.width, r.height, 6 * st.scale, "#211b19");
+      const cell = r.width / (pattern.length + 0.4);
+      const inset = 0.2 * cell;
+      for (let row = 0; row < pattern.length; row++) for (let col = 0; col < pattern[row]!.length; col++) {
+        const color = Number(pattern[row]![col]);
+        const thread = knit.stitched.includes(color) ? palette[color]! : "#625651";
+        const x = r.x + inset + (col + 0.5) * cell, y = r.y + inset + (row + 0.5) * cell;
+        draw.line(x - 0.29 * cell, y - 0.23 * cell, x, y + 0.23 * cell, thread, cell * 0.24);
+        draw.line(x, y + 0.23 * cell, x + 0.29 * cell, y - 0.23 * cell, thread, cell * 0.24);
+      }
+    } });
+    if (next !== undefined) para([T("Next stitch: {color}", { color: colorName(next) }), ...locations].join(" · "), width, "meta", "stitch-order", true);
+    if (knit.feed.length) {
+      para(T("Waiting groups: {n}", { n: knit.feed.length }), width, "meta", "knit-feed", true);
+      ui.row("knit-feed-preview", () => {
+        for (const color of knit.feed[0]!.loops.slice().reverse()) ui.style(__l10nStyle({ text: { color: palette[color]!, size: 14 } }))
+          .label(Content.COLOR_GLYPHS[color]!);
+      }, { spacing: 4 });
+    }
+  }, { width, spacing: 3, align: "center" });
 }
 function rightRail(w: number): void {
   const c = app.current!;
@@ -498,17 +575,20 @@ function rightRail(w: number): void {
 function mirror(L: Layout): void {
   const c = app.current!;
   const pegs = c.state.pegs;
-  const { w: pw, h: ph } = pegSize(L);
+  const { w: defaultWidth, h: ph } = pegSize(L);
   const legal = legalTargets();
-  const gap = 8;
-  const natural = pegs.length * pw + (pegs.length - 1) * gap + 20;
+  const rack = c.state.knit?.rackEnabled === true;
+  const gap = rack && L.landscape ? 6 : 8;
   const maxW = L.landscape ? L.lw * 0.54 : L.lw - 20;
+  const pw = rack && L.landscape ? Math.min(defaultWidth, Math.max(44, Math.floor((maxW - 20 - 66 - gap * pegs.length) / pegs.length))) : defaultWidth;
+  const natural = pegs.length * pw + (pegs.length - 1) * gap + 20 + (rack ? 66 + gap : 0);
   const scroll = natural > maxW;
   const palette = Content.PALETTES[options.palette] ?? Content.PALETTES.default!;
   const build = (): void => { ui.row("mirror-row", () => {
     pegs.forEach((p, i) => {
       const sel = app.selectedPeg === i;
-      const label = T("Peg {n}: {loops}", { n: i + 1, loops: p.length ? p.map(colorName).join(", ") : T("empty") });
+      const capacity = c.state.capacities ? `${p.length}/${Rules.pegCapacity(c.state, i)}` : "";
+      const label = T("Peg {n}: {loops}", { n: i + 1, loops: !Rules.occupied(c.state, i) ? T("vacant") : p.length ? p.map(colorName).join(", ") : T("empty") }) + (capacity ? ` (${capacity})` : "");
       const r = ui.id(`peg-${i + 1}`).widget(sel ? T("{label} (lifted)", { label }) : label, {
         role: "button", size: { width: pw, height: ph }, style: sel ? "peg-sel" : legal.has(i) ? "peg-legal" : "peg",
         draw: (rect, st) => {
@@ -517,10 +597,12 @@ function mirror(L: Layout): void {
           const stack = p.slice().reverse();
           const lineH = 18 * k;
           const top = rect.y + 6 * k;
-          if (!stack.length) draw.text("·", rect.x + rect.width / 2, top, __l10nDrawOptions({ size: fs, align: "center", color: st.colors.text }));
+          if (Rules.waitingForOrder(c.state, i)) draw.line(rect.x + 6 * k, rect.y + rect.height - 5 * k, rect.x + rect.width - 6 * k, rect.y + rect.height - 5 * k, "#e8aa50", 2 * k);
+          if (!stack.length) draw.text(Rules.occupied(c.state, i) ? "·" : "○", rect.x + rect.width / 2, top, __l10nDrawOptions({ size: fs, align: "center", color: st.colors.text }));
           stack.forEach((col, j) => draw.text(Content.COLOR_GLYPHS[col] ?? "?", rect.x + rect.width / 2, top + j * lineH, __l10nDrawOptions({
             size: fs, align: "center", color: st.highContrast ? st.colors.text : palette[col]!,
           })));
+          if (capacity) draw.text(capacity, rect.x + rect.width / 2, rect.y + rect.height - 15 * k, __l10nDrawOptions({ size: 11 * k, align: "center", color: st.colors.text }));
           if (app.kbFocusPeg === i && !st.focused) draw.strokeRoundRect(rect.x - 3 * k, rect.y - 3 * k, rect.width + 6 * k, rect.height + 6 * k, 10 * k, "#e8c07a", 3 * k);
         },
       });
@@ -532,6 +614,20 @@ function mirror(L: Layout): void {
       }
       if (r.focused) focusPeg(i);
     });
+    if (rack) {
+      const stored = c.state.knit!.rack;
+      const label = T("Side rack") + (stored ? `: ${stored.loops.map(colorName).join(", ")} (${stored.loops.length}/${stored.cap})` : "");
+      const r = ui.id("btn-side-rack").widget(label, {
+        role: "button", size: { width: 66, height: ph }, style: app.rackSelected ? "peg-sel" : "peg",
+        draw: (rect, st) => {
+          const center = rect.x + rect.width / 2, k = st.scale;
+          draw.text(T("Rack"), center, rect.y + 7 * k, __l10nDrawOptions({ size: 12 * k, align: "center", color: st.colors.text }));
+          stored?.loops.slice().reverse().forEach((color, i) => draw.text(Content.COLOR_GLYPHS[color]!, center, rect.y + (24 + 13 * i) * k,
+            __l10nDrawOptions({ size: 12 * k, align: "center", color: st.highContrast ? st.colors.text : palette[color]! })));
+        },
+      });
+      if (r.activated && !fresh(0)) { click(); onRackChosen(); }
+    }
   }, { spacing: gap }); };
   const bottom = L.landscape ? 8 : trayRows(L) * (trayH + 8) + 2 + 8;
   const at = L.landscape ? { anchor: "bottom-end" as const, x: PAD, y: bottom } : { anchor: "bottom" as const, y: bottom };
@@ -550,11 +646,17 @@ function tray(L: Layout): void {
     { id: "tray-panel", text: T("Panel"), act: () => { app.drawerRight = !app.drawerRight; app.drawerLeft = false; } },
     { id: "tray-camera", text: T("View"), act: cameraReset },
   ];
+  if (canShuffle()) list.splice(2, 0, { id: "tray-shuffle", text: T("Shuffle"), act: doShuffle });
   if (options.leftHanded) list.reverse();
   if (L.portrait) {
     const w = L.lw - 2 * PAD;
-    const bw = (w - 6 * (list.length - 1)) / list.length;
-    ui.place("action-tray", { anchor: "bottom", y: 8 }, () => ui.row("tray-row", () => list.forEach((b) => button({ ...b, style: "tray-btn" }, bw)), { spacing: 6 }));
+    const count = list.length > 5 ? 3 : list.length;
+    const bw = (w - 6 * (count - 1)) / count;
+    ui.place("action-tray", { anchor: "bottom", y: 8 }, () => ui.column("tray-rows", () => {
+      for (let i = 0; i < list.length; i += count) ui.row(`tray-row-${i}`, () => {
+        list.slice(i, i + count).forEach((b) => button({ ...b, style: "tray-btn" }, bw));
+      }, { spacing: 6 });
+    }, { spacing: 8 }));
     return;
   }
   const w = L.landscape ? L.lw * 0.42 : L.lw - 2 * PAD;
@@ -566,12 +668,18 @@ function tray(L: Layout): void {
   ui.place("action-tray", at, () => flow("tray", list, w, 8, L.landscape ? "start" : "center"));
 }
 
-// ------------------------------------------------------------------ caption
+// ------------------------------------------------------------------ board guidance and captions
 function caption(L: Layout): void {
   const cap = app.caption;
-  if (!cap) return;
-  const y = app.screen === "play" ? (L.landscape ? 108 : bottomBand(L) + 8) : 24;
-  ui.place("caption-line", { anchor: "bottom", y }, () => ui.column("caption-col", () => para(T(cap.text), L.lw - 60, "caption-text", "caption-text", true), { style: "caption", align: "center" }));
+  const playing = app.screen === "play";
+  const cue = playing ? app.boardCue : "";
+  if (!cap && !cue) return;
+  const y = playing ? bottomBand(L) + 8 : 24;
+  const w = Math.min(480, L.lw - 36);
+  ui.place("caption-line", { anchor: "bottom", y }, () => ui.column("caption-col", () => {
+    if (cue) para(cue, w, "caption-text", "board-cue", true);
+    if (cap) para(T(cap.text), w, "caption-text", "caption-text", true);
+  }, { style: "caption", align: "center", spacing: 4 }));
 }
 
 export function drawScreens(): void {

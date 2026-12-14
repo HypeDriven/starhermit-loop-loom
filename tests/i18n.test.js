@@ -2,10 +2,12 @@
 // Keys are the US-English source strings (see tests/i18n-keys.mjs).
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { ALL } from './i18n-keys.mjs';
 
-const DICTS = JSON.parse(readFileSync(new URL('../assets/strings.json', import.meta.url), 'utf8'));
+const STRING_DIR = new URL('../assets/l10n/strings/', import.meta.url);
+const DICTS = Object.fromEntries(readdirSync(STRING_DIR).filter((file) => file.endsWith('.json'))
+  .map((file) => [file.slice(0, -5), JSON.parse(readFileSync(new URL(file, STRING_DIR), 'utf8'))]));
 const LOCALES = Object.keys(DICTS);
 const PARENT = { 'en-GB': 'en-US' };
 const T = (l, k) => { for (let c = l; c; c = PARENT[c]) if (Object.hasOwn(DICTS[c], k)) return DICTS[c][k]; return k; };

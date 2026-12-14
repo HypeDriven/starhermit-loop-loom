@@ -34,7 +34,7 @@ import {
 } from "starhermit:scene";
 import { OffscreenCanvas } from "starhermit:canvas";
 import { frame } from "starhermit:engine";
-import { Content, Rules, type State, type Theme } from "./game.ts";
+import { Content, Rules, type State, type StitchEffect, type Theme } from "./game.ts";
 import type { Look } from "./quality.ts";
 
 const PI = Math.PI;
@@ -335,22 +335,27 @@ function makeLoop(colorIdx: number): Group {
 
 // -- the board -------------------------------------------------------------------------------------
 let boardGroup: Group | null = null;
+let boardShape = "";
 let pegMeshes: Group[] = [];
+let sockets: Mesh[] = [];
+let waitingRings: Mesh[] = [];
 interface Slot { slot: Group; peg: number; level: number; colorIdx: number }
 let loopPool: Slot[] = [];
 interface Marker { mesh: Mesh; mat: MeshBasicMaterial; active: boolean }
 let markers: Marker[] = [];
 let selectRing: Mesh | null = null;
-function makePeg(x: number): Group {
+function pegHeight(capacity: number): number { return PEG_H + (capacity - 4) * LOOP_SPACING; }
+function shapeOf(state: State): string { return `${state.knit ? "knit" : "classic"}:${state.pegs.length}:${state.capacities?.join(",") ?? state.cap}`; }
+function makePeg(x: number, height: number): Group {
   const g = new Group();
   const brass = brassMaterial();
   const sides = detailed() ? seg(28, 10) : seg(14, 8);
-  const stem = new Mesh(new CylinderGeometry(0.09, 0.13, PEG_H, sides), brass);
-  stem.position.y = PEG_H / 2;
+  const stem = new Mesh(new CylinderGeometry(0.09, 0.13, height, sides), brass);
+  stem.position.y = height / 2;
   cast(stem);
   g.add(stem);
   const knob = new Mesh(new SphereGeometry(0.15, detailed() ? seg(24, 10) : seg(12, 8), detailed() ? seg(18, 8) : seg(10, 6)), brass);
-  knob.position.y = PEG_H + 0.08;
+  knob.position.y = height + 0.08;
   cast(knob);
   g.add(knob);
   const base = new Mesh(new CylinderGeometry(0.42, 0.5, 0.12, detailed() ? seg(40, 16) : seg(20, 12)), brass);
@@ -374,13 +379,27 @@ function buildBoard(state: State): void {
     disposeTree(boardGroup);
   }
   boardGroup = new Group();
-  pegMeshes = []; markers = []; loopPool = [];
+  boardShape = shapeOf(state);
+  pegMeshes = []; sockets = []; waitingRings = []; markers = []; loopPool = [];
   const count = state.pegs.length;
   if (count !== currentPegCount) { currentPegCount = count; fitShadow(); }
   for (let i = 0; i < count; i++) {
-    const peg = makePeg(pegX(i, count));
+    const cap = Rules.pegCapacity(state, i);
+    const peg = makePeg(pegX(i, count), pegHeight(cap));
     boardGroup.add(peg);
     pegMeshes.push(peg);
+    if (state.knit) {
+      const socket = new Mesh(new RingGeometry(0.27, 0.47, 24), new MeshBasicMaterial({ color: 0x997344, side: DoubleSide }));
+      socket.rotation.x = -PI / 2;
+      socket.position.set(pegX(i, count), 0.085, 0);
+      boardGroup.add(socket);
+      sockets.push(socket);
+      const waiting = new Mesh(new RingGeometry(0.44, 0.54, 24), new MeshBasicMaterial({ color: 0xe8aa50, side: DoubleSide }));
+      waiting.rotation.x = -PI / 2;
+      waiting.position.set(pegX(i, count), 0.145, 0);
+      boardGroup.add(waiting);
+      waitingRings.push(waiting);
+    }
     const mat = new MeshBasicMaterial({ color: 0x7fe08a, transparent: true, opacity: 0, side: DoubleSide });
     const mk = new Mesh(new RingGeometry(0.42, 0.56, 24), mat);
     mk.rotation.x = -PI / 2;
@@ -388,7 +407,7 @@ function buildBoard(state: State): void {
     mk.visible = false;
     boardGroup.add(mk);
     markers.push({ mesh: mk, mat, active: false });
-    for (let k = 0; k < state.cap; k++) {
+    for (let k = 0; k < cap; k++) {
       const slot = new Group();
       slot.position.set(pegX(i, count), 0.28 + k * LOOP_SPACING, 0);
       slot.visible = false;
@@ -503,6 +522,9 @@ let shakeAmp = 0;
 function syncLoops(state: State, animate: boolean): void {
   currentState = state;
   const count = state.pegs.length;
+  pegMeshes.forEach((mesh, i) => { mesh.visible = Rules.occupied(state, i); });
+  sockets.forEach((mesh, i) => { mesh.visible = !Rules.occupied(state, i); });
+  waitingRings.forEach((mesh, i) => { mesh.visible = Rules.waitingForOrder(state, i); });
   for (const rec of loopPool) {
     const pegArr = state.pegs[rec.peg]!;
     const has = rec.level < pegArr.length;
@@ -521,7 +543,7 @@ function syncLoops(state: State, animate: boolean): void {
   }
   // Peg completion: the cue, a burst in the peg's colour and a small shake.
   const uniformNow = new Set<number>();
-  state.pegs.forEach((p, i) => { if (p.length >= 2 && p.every((c) => c === p[0])) uniformNow.add(i); });
+  if (!state.knit) state.pegs.forEach((p, i) => { if (p.length >= 2 && p.every((c) => c === p[0])) uniformNow.add(i); });
   for (const i of uniformNow) {
     if (lastUniform.has(i)) continue;
     onPegEvent?.("complete-peg", i);
@@ -610,7 +632,7 @@ export function setPalette(id: string): void {
 export function onEvent(fn: (name: string, peg: number) => void): void { onPegEvent = fn; }
 /** Shows a board: rebuilt when the peg count or capacity changes, else the loops tween to their places. */
 export function setBoard(state: State): void {
-  const rebuild = !boardGroup || pegMeshes.length !== state.pegs.length || (loopPool.length && loopPool[loopPool.length - 1]!.level + 1 !== state.cap);
+  const rebuild = !boardGroup || boardShape !== shapeOf(state);
   currentState = state;
   if (!look) return;
   if (rebuild) {
@@ -620,13 +642,14 @@ export function setBoard(state: State): void {
 }
 /** A new round: the board without the completion cues for pegs that start uniform. */
 export function resetBoard(state: State): void {
+  clearDepartures();
   lastUniform = new Set(state.pegs.flatMap((p, i) => (p.length >= 2 && p.every((c) => c === p[0]) ? [i] : [])));
   stopLoopTweens();
   selection = null;
   if (selectRing) selectRing.visible = false;
   currentState = state;
   if (!look) return;
-  if (!boardGroup || pegMeshes.length !== state.pegs.length) buildBoard(state);
+  if (!boardGroup || boardShape !== shapeOf(state)) buildBoard(state);
   else syncLoops(state, false);
 }
 export function setSelection(sel: { peg: number; size: number } | null): void {
@@ -640,11 +663,18 @@ export function setSelection(sel: { peg: number; size: number } | null): void {
 export function previewTargets(state: State, fromPeg: number | null): void {
   const legal = new Set<number>();
   if (fromPeg != null) for (const a of Rules.legalActions(state)) if (a.from === fromPeg) legal.add(a.to);
+  showMarkers(legal);
+}
+export function previewRackTargets(state: State): void {
+  showMarkers(new Set(state.pegs.flatMap((_p, i) => Rules.canMountPeg(state, i) ? [i] : [])));
+}
+function showMarkers(legal: Set<number>): void {
   markers.forEach((m, i) => { m.active = legal.has(i); m.mesh.visible = m.active; if (!m.active) m.mat.opacity = 0; });
 }
 export function clearPreview(): void { for (const m of markers) { m.active = false; m.mesh.visible = false; m.mat.opacity = 0; } }
 /** Skip/fast-forward: every loop at its exact end position. */
 export function settle(): void {
+  clearDepartures();
   stopLoopTweens();
   if (currentState && look) syncLoops(currentState, false);
 }
@@ -662,6 +692,33 @@ export function dropEffect(peg: number): void {
   const p = currentState.pegs[peg]!;
   spawnParticles(pegX(peg, currentState.pegs.length), 0.4 + p.length * LOOP_SPACING, 0, 12, 0.8, p[p.length - 1] ?? null);
 }
+const departures = new Set<Group>();
+function removeDeparture(peg: Group): void { scene.remove(peg); disposeTree(peg); departures.delete(peg); }
+function clearDepartures(): void {
+  for (const peg of departures) { stopTweens(peg.position); removeDeparture(peg); }
+}
+export function stitchEffect({ slot, color, count, fed }: StitchEffect): void {
+  if (!currentState || reducedMotion) return;
+  const x = pegX(slot, currentState.pegs.length);
+  const departing = makePeg(x, pegHeight(count));
+  for (let i = 0; i < count; i++) {
+    const loop = makeLoop(color);
+    loop.position.y = 0.28 + i * LOOP_SPACING;
+    departing.add(loop);
+  }
+  scene.add(departing);
+  departures.add(departing);
+  tween(departing.position, { x: x + 0.8, y: 2.2, z: -1.5 }, { duration: 0.44, easing: "easeOutCubic", onComplete: () => removeDeparture(departing) });
+  if (fed) {
+    for (const rec of loopPool) {
+      if (rec.peg !== slot || !rec.slot.visible) continue;
+      stopTweens(rec.slot.position);
+      rec.slot.position.z = -1.6;
+      tween(rec.slot.position, { z: 0 }, { duration: 0.32, easing: "easeOutCubic" });
+    }
+  }
+  spawnParticles(x, 1.3, 0, 36, 1.2, color);
+}
 export function winEffect(): void {
   if (!currentState) return;
   const n = currentState.pegs.length;
@@ -674,16 +731,20 @@ const pointerPar = { x: 0, y: 0 };
 export function setPointerParallax(x: number, y: number): void { pointerPar.x = x; pointerPar.y = y; }
 export function resetCamera(): void { pointerPar.x = 0; pointerPar.y = 0; shakeAmp = 0; }
 /** The share of the window's height the bottom HUD band (tray, peg mirror) covers. */
-export function setBottomBand(frac: number): void { bottomFrac = Math.max(0, frac); }
+let sideFrac = 0;
+export function setPlayfieldBands(bottom: number, sides: number): void {
+  bottomFrac = Math.max(0, bottom);
+  sideFrac = Math.max(0, sides);
+}
 /** render.js fitCamera: the peg row and its stacks fit above the bottom band at any aspect. */
 function fitCamera(): void {
   const halfW = Math.abs(pegX(0, currentPegCount)) + 1.1;
-  const halfH = (PEG_H + 0.6) / 2;
+  const halfH = (pegHeight(currentState?.cap ?? 4) + 0.6) / 2;
   const tanV = Math.tan((FRAMING.fov * PI) / 360);
   const freeH = Math.max(0.45, 1 - Math.min(0.4, bottomFrac) - 0.04);
   const base = Math.hypot(FRAMING.dist, FRAMING.height - FRAMING.lookY);
   const needH = halfH / (tanV * freeH);
-  const needW = halfW / (tanV * camera.aspect * 0.94);
+  const needW = halfW / (tanV * camera.aspect * Math.max(0.35, 0.94 - sideFrac));
   const k = Math.max(1, needH / base, needW / base);
   camBase.set(0, FRAMING.lookY + (FRAMING.height - FRAMING.lookY) * k, FRAMING.dist * k);
 }
@@ -705,7 +766,7 @@ export function pegAt(x: number, y: number): number | null {
     if (a < 1e-9 || disc < 0) continue;
     for (const t of [(-b - Math.sqrt(disc)) / (2 * a), (-b + Math.sqrt(disc)) / (2 * a)]) {
       const yy = o.y + d.y * t;
-      if (t > 0 && yy >= -0.2 && yy <= PEG_H + 0.8 && t < bestT) { bestT = t; best = i; break; }
+      if (t > 0 && yy >= -0.2 && yy <= pegHeight(Rules.pegCapacity(currentState, i)) + 0.8 && t < bestT) { bestT = t; best = i; break; }
     }
   }
   return best;

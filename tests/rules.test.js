@@ -43,6 +43,20 @@ test('group move truncated by free space', () => {
   assert.deepEqual(r.state.pegs[1], [1, 1, 1, 1]);
 });
 
+test('shaped pegs enforce their own capacity in live moves and saved states', () => {
+  const capacities = [3, 4, 1, 3];
+  const st = mk([[0, 1, 1], [0], [], []], { capacities });
+  const short = rules.applyMove(st, 0, 2);
+  assert.equal(short.moved, 1);
+  assert.equal(rules.moveReason(short.state, 0, 2), 'no-space');
+  const restored = rules.deserialize(rules.serialize(short.state));
+  assert.deepEqual(restored.capacities, capacities);
+  assert.equal(rules.hashState(restored), rules.hashState(short.state));
+  assert.notEqual(rules.hashState(st), rules.hashState(mk(st.pegs)));
+  assert.equal(rules.solve(st.pegs, capacities), 1);
+  assert.equal(rules.applyMove(st, 0, 3).state.status, 'won');
+});
+
 test('invalid apply rejects and counts invalid', () => {
   const st = mk([[0], [1], []]);
   const r = rules.applyMove(st, 0, 1);

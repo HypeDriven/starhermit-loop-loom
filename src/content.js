@@ -4,7 +4,8 @@
 // Every content record carries: identifier, seed, goals, allowed mechanics,
 // par values, tutorial flags, and presentation theme.
 
-import { fnv1a, generateBoard, CAP_DEFAULT, RULES_VERSION } from './rules.js';
+import { fnv1a, generateBoard, CAP_DEFAULT, RULES_VERSION, solve, solveKnit, createState, legalActions } from './rules.js';
+import { KNIT_LAYOUTS } from './knit-layouts.js';
 
 export const CONTENT_VERSION = 1;
 
@@ -51,7 +52,8 @@ function stageConfig(index) {
 }
 
 function buildRecord(id, seed, cfg, extra) {
-  const board = generateBoard(seed, cfg.colors, cfg.cap, cfg.emptyPegs);
+  const board = cfg.pegs ? { pegs: cfg.pegs.map((peg) => peg.slice()), par: cfg.knit ? 0 : solve(cfg.pegs, cfg.capacities ?? cfg.cap) }
+    : generateBoard(seed, cfg.colors, cfg.cap, cfg.emptyPegs);
   const rec = {
     id,
     version: CONTENT_VERSION,
@@ -59,7 +61,9 @@ function buildRecord(id, seed, cfg, extra) {
     seed,
     colors: cfg.colors,
     cap: cfg.cap,
-    pegCount: cfg.colors + cfg.emptyPegs,
+    ...(cfg.capacities ? { capacities: cfg.capacities.slice() } : {}),
+    ...(cfg.knit ? { knit: cfg.knit } : {}),
+    pegCount: board.pegs.length,
     pegs: board.pegs,
     par: board.par,
     moveLimit: null,
@@ -68,6 +72,7 @@ function buildRecord(id, seed, cfg, extra) {
     theme: THEMES[Math.floor(fnv1a(id) / 7) % THEMES.length].id,
     goals: { solve: true },
   };
+  if (rec.knit) rec.par = cfg.par ?? solveKnit(createState(rec))?.moves ?? 0;
   return Object.assign(rec, extra || {});
 }
 
@@ -190,14 +195,21 @@ export const CHALLENGES = [
   { id: 'challenge-swapmeet', kind: 'move-limit', title: 'Swap Meet', text: 'A harder loom with barely any slack.', difficulty: 8 },
   { id: 'challenge-swift', kind: 'speed', title: 'Swift Shuttle', text: 'Solve before the timer runs out.', difficulty: 4, timeMs: 90000 },
   { id: 'challenge-noundo', kind: 'no-undo', title: 'No Takebacks', text: 'Undo is disabled. Every drop is final.', difficulty: 5 },
+  { id: 'challenge-shaped', kind: 'shaped', title: 'Shaped pegs', text: 'Sort the loops on pegs of different heights.', difficulty: 4 },
 ];
+
+const SHAPED_PUZZLE = {
+  colors: 3, cap: 5, capacities: [3, 5, 4, 3, 5],
+  pegs: [[1, 0, 2], [2, 2, 0, 1, 1], [2, 0, 2, 1], [], []],
+};
 
 export function getChallenge(i, salt) {
   const c = CHALLENGES[Math.max(0, Math.min(CHALLENGES.length - 1, i))];
   const d = c.difficulty;
   const colors = d <= 5 ? 4 : 5;
   const seed = fnv1a(c.id + ':' + (salt | 0));
-  const rec = buildRecord(c.id + '-' + (salt | 0), seed, { colors, cap: CAP_DEFAULT, emptyPegs: 2 }, {
+  const config = c.kind === 'shaped' ? SHAPED_PUZZLE : { colors, cap: CAP_DEFAULT, emptyPegs: 2 };
+  const rec = buildRecord(c.id + '-' + (salt | 0), seed, config, {
     title: c.title, theme: 'ember',
   });
   rec.challenge = { kind: c.kind, text: c.text };
@@ -205,6 +217,44 @@ export function getChallenge(i, salt) {
   if (c.kind === 'speed') rec.timeTargetMs = c.timeMs;
   if (c.kind === 'no-undo') rec.noUndo = true;
   return rec;
+}
+
+const SIMPLE_PEGS = [[0, 1, 1], [1, 0, 0], [], []];
+const DIAMOND = ['00000', '00100', '01110', '00100', '00000'];
+const HILLS = ['00000', '00300', '00100', '02120', '22222'];
+const OAK = ['00200', '02220', '22222', '00200', '33133'];
+const WAITING = [{ loops: [2, 3, 3], cap: 3 }, { loops: [3, 2, 2], cap: 3 }];
+export const KNIT_INTRO = [
+  { title: 'First tapestry', text: 'Fill a peg with one color to stitch it into the picture.', colors: 2, knit: { picture: DIAMOND } },
+  { title: 'Traveling thread', text: 'New loops arrive after a peg retires. Use the side rack for a partly filled peg.', colors: 4, knit: { picture: HILLS, feed: WAITING, rack: true } },
+  { title: 'Stitch order', text: 'Complete the picture in the order shown on the card.', colors: 4, knit: { picture: OAK, feed: WAITING, rack: true, order: [1, 0, 3, 2] } },
+];
+const knitted = [];
+export function getKnitIntro(index) {
+  const i = Math.max(0, Math.min(KNIT_INTRO.length - 1, index | 0));
+  if (!knitted[i]) {
+    const { title, text, colors, knit } = KNIT_INTRO[i];
+    const id = 'knit-intro-' + (i + 1);
+    knitted[i] = buildRecord(id, fnv1a(id), { colors, cap: 3, pegs: SIMPLE_PEGS, knit }, { title, challenge: { kind: 'knit', text } });
+  }
+  return knitted[i];
+}
+
+export const knitCount = KNIT_LAYOUTS.length;
+export const knitPageSize = 24;
+const MOTIFS = [DIAMOND, HILLS, OAK, ['01310', '13331', '33333', '13331', '01310'], ['20102', '02020', '10201', '02020', '20102']];
+export function getKnitLayout(index) {
+  const i = Math.max(0, Math.min(knitCount - 1, index | 0));
+  const [cap, colors, stacks, queue, order, rack, par] = KNIT_LAYOUTS[i];
+  const decode = (s) => Array.from(s, Number);
+  const motif = MOTIFS[Math.floor(i / 6) % MOTIFS.length];
+  const picture = motif.map((row) => decode(row).map((color) => (color + i) % colors).join(''));
+  picture[4] = Array.from({ length: 5 }, (_, j) => (i + j) % colors).join('');
+  if (colors === 6) picture[0] = String((i + 5) % colors) + picture[0].slice(1);
+  const knit = { picture, order, rack, feed: queue.map((entry) => ({ loops: decode(entry), cap })) };
+  const id = 'knit-layout-' + (i + 1);
+  const text = order ? KNIT_INTRO[2].text : (rack && queue.length ? KNIT_INTRO[1].text : KNIT_INTRO[0].text);
+  return buildRecord(id, fnv1a(id), { cap, colors, pegs: stacks.map(decode), knit, par }, { challenge: { kind: 'knit', text } });
 }
 
 // ---------------------------------------------------------------------------
@@ -222,31 +272,40 @@ export function getScoreChase(salt) {
 // Offline validation — prove legality, reachable goals, bounded par, no soft lock.
 // ---------------------------------------------------------------------------
 
-import { solve, createState, legalActions } from './rules.js';
-
 export function validateContent(rec) {
   const errors = [];
-  if (!rec || typeof rec.id !== 'string') errors.push('missing id');
+  if (!rec || typeof rec.id !== 'string') return { ok: false, errors: ['missing id'] };
   if (!Number.isInteger(rec.seed)) errors.push('missing seed');
   if (!Array.isArray(rec.pegs) || rec.pegs.length < 3) errors.push('bad pegs');
   if (errors.length) return { ok: false, errors };
+  if (rec.capacities !== undefined && (!Array.isArray(rec.capacities) || rec.capacities.length !== rec.pegs.length
+    || rec.capacities.some((cap) => !Number.isInteger(cap) || cap <= 0 || cap > rec.cap))) return { ok: false, errors: ['bad peg capacities'] };
   const counts = new Map();
   let loops = 0;
-  for (const p of rec.pegs) {
-    if (p.length > rec.cap) errors.push('peg over capacity');
+  for (const [i, p] of rec.pegs.entries()) {
+    if (p.length > (rec.capacities?.[i] ?? rec.cap)) errors.push('peg over capacity');
     for (const c of p) { counts.set(c, (counts.get(c) || 0) + 1); loops++; }
   }
   for (const [c] of counts) {
-    if (c < 0 || c >= rec.colors) errors.push('color out of range');
+    if (!Number.isInteger(c) || c < 0 || c >= rec.colors) errors.push('color out of range');
   }
+  if (rec.knit) {
+    const { order, picture, feed = [] } = rec.knit;
+    if (order && (order.length !== rec.colors || new Set(order).size !== rec.colors || order.some((c) => c < 0 || c >= rec.colors))) errors.push('bad stitch order');
+    if (!Array.isArray(picture) || !picture.length || picture.some((row) => row.length !== picture.length
+      || Array.from(row).some((c) => !/^[0-9]$/.test(c) || Number(c) >= rec.colors))) errors.push('bad knit pattern');
+    if (feed.some(({ loops, cap }) => !Number.isInteger(cap) || cap < 1 || cap > rec.cap || loops.length > cap
+      || loops.some((c) => !Number.isInteger(c) || c < 0 || c >= rec.colors))) errors.push('bad waiting group');
+  }
+  if (errors.length) return { ok: false, errors };
   // Full boards must balance every color; partial tutorial boards are exempt.
-  if (loops === rec.colors * rec.cap) {
+  if (!rec.knit && !rec.capacities && loops === rec.colors * rec.cap) {
     for (const [, n] of counts) if (n !== rec.cap) errors.push('unbalanced color count');
   }
-  const par = solve(rec.pegs, rec.cap);
+  const st = createState(rec);
+  const par = rec.knit ? solveKnit(st)?.moves ?? null : solve(rec.pegs, rec.capacities ?? rec.cap);
   if (par == null) errors.push('no reachable goal (unsolvable or unbounded)');
   else if (rec.par !== par) errors.push('par mismatch');
-  const st = createState({ pegs: rec.pegs, cap: rec.cap, colors: rec.colors, seed: rec.seed });
   if (legalActions(st).length === 0 && par !== 0) errors.push('soft lock: no legal actions');
   if (rec.moveLimit != null && par != null && rec.moveLimit < par) errors.push('move limit below par');
   return { ok: errors.length === 0, errors, par };
@@ -258,6 +317,7 @@ export function validateAll() {
   for (let i = 0; i < journeyCount; i++) check(journeyStage(i));
   for (let i = 0; i < LESSONS.length; i++) check(getLesson(i));
   for (let i = 0; i < CHALLENGES.length; i++) check(getChallenge(i, 0));
+  for (let i = 0; i < KNIT_INTRO.length; i++) check(getKnitIntro(i));
   check(getDaily(Math.floor(Date.UTC(2026, 0, 1) / 86400000)));
   check(getScoreChase(0));
   return report;

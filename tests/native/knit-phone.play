@@ -1,0 +1,45 @@
+# viewport 390x844@1
+ready
+until 300 =Modes & progress
+touch =Modes & progress
+until 100 =Knit pictures
+touch =Knit pictures
+until 120 =Start round
+touch =Start round
+until 120 Stitched colors: 0 / 2
+touch =Shuffle
+until 100 Loops shuffled.
+touch =Undo
+frames 25
+touch Peg 1:
+frames 12
+touch Peg 3:
+frames 25
+touch Peg 2:
+frames 12
+touch Peg 1:
+until 120 Stitched colors: 1 / 2
+expect Next stitch: indigo
+expect Pegs: 2, 3
+save knitting-first-stitch
+touch Peg 2:
+frames 12
+touch Peg 3:
+until 300 =Loom complete!
+expect Total
+save knitting-results
+touch =Next picture
+until 120 Traveling thread
+touch =Start round
+until 120 Stitched colors: 0 / 4
+touch =Hint
+until 120 Hint: try peg 1 → peg 3.
+save knitting-hint
+touch Peg 1:
+frames 12
+expect Hint: try peg 1 → peg 3.
+touch Peg 3:
+until 120 Complete a color to earn stitch points.
+expect ✓ Hint: try peg 1 → peg 3.
+expect Score 0
+save knitting-no-stitch

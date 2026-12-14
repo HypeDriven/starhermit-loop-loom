@@ -15,7 +15,7 @@ matching colour or an empty peg, and keep going until every brass peg holds one 
 | Genre | Single-player ordering / sorting puzzle (stack-transfer family) |
 | Players | 1, with asynchronous score comparison |
 | Session | 40 s (Learn lesson) to ~4 min (difficulty 10 Practice board); one Journey stage ≈ 1–2 min |
-| Platforms | StarHermit engine 1.55.0 (host API 1.55, `engine.minor=55`): natively in the StarHermit client (Windows, Linux) and in browsers through the engine's web runtime; portrait and landscape; keyboard, mouse, touch, gamepad |
+| Platforms | StarHermit engine 1.62.0 (host API 1.62, `engine.minor=62`): natively in the StarHermit client (Windows, Linux) and in browsers through the engine's web runtime; portrait and landscape; keyboard, mouse, touch, gamepad |
 | Rendering | `starhermit:scene` (three.js r185 conventions) with the engine's post effects; the menus, HUD and the accessible peg mirror on `starhermit:ui` |
 | Build | A script game: `engine.entry=native/main.ts` (TypeScript, type-checked with `tsc`), no bundler; `npm run package` writes the web loader `index.html` and the file index `starhermit-files.json` |
 
@@ -23,7 +23,7 @@ matching colour or an empty peg, and keep going until every brass peg holds one 
 
 | Path | Owns |
 |---|---|
-| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, engine pin (1.55.0, minor 32), capabilities (platform, storage, clipboard), `control.*` keys, `engine.group.*`, `engine.gamepad.*` |
+| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, engine pin (1.62.0, minor 62), capabilities (platform, storage, clipboard), `control.*` keys, `engine.group.*`, `engine.gamepad.*` |
 | `native/main.ts` | Entry module: app state machine, screen routing, round lifecycle (lift, drop, refusals, undo, hint, Learn step gate, Swift Shuttle timer), achievements and local boards, score posting, input (actions, pointer/touch on the 3D pegs), fixed-step clock, lifecycle |
 | `native/screens.ts` | Every screen on `starhermit:ui`: backdrop, title, modes, setup, play (HUD, rails / drawers, peg mirror, tray), pause, settings, results, help, caption line, toast; the responsive layouts |
 | `native/render.ts` | The atelier on `starhermit:scene`: table, mat, spools, strands, pegs, loops, stitch markers, ground rings, sparks, dust, lamp shimmer, tweens, shake, parallax, camera fit, peg picking, per-level look |
@@ -122,11 +122,29 @@ Move the top same-colour group from peg *A* to peg *B*.
 |---|---|
 | The lifted group is the maximal run of one colour at the top of the source | `topGroup` |
 | Legal iff round active, both indices in range, `A ≠ B`, source non-empty, destination below `cap`, and destination empty or top-matching | `moveReason` — returns `same-peg`, `empty-source`, `no-space`, `color-mismatch`, `round-over`, `bad-peg`, or `null` |
-| Transferred count is `min(groupSize, cap − destHeight)` — a group can be split by capacity, never by choice | `moveCount` |
+| Transferred count is the smaller of the group size and the destination's free space. Shaped pegs use their individual capacities. | `moveCount` |
 | Order is preserved: the group is `splice`d off the source and pushed in the same order | `applyMove` |
 | A rejected attempt increments `invalid` and `tick` and leaves the board untouched | `applyMove` / `applyInvalid` |
 
 ### Resolution order
+
+The Shaped pegs challenge mixes capacities of three, four and five on the same loom. Peg height
+and the loop count in each peg's button show how much it can hold.
+
+Knit pictures starts with three introductory designs. A full, single-color peg leaves the loom
+when it holds every loop of that color. That color fills its stitches in the picture, and the next
+waiting group, when present, takes the freed socket. Ordered designs mark a full peg that is still
+waiting for its color's turn. The picture names the next ordered color or the final remaining color, with the pegs holding it and the side rack when relevant. The picture is complete after all its colors have stitched.
+Hint directions appear just above the peg controls and stay visible through selection. Before the first stitch, the completed hint gains a checkmark beside the explanation of how to earn stitch points.
+
+On designs with a side rack, select a partly filled peg and park it in the rack. Select the rack
+and an empty socket to remount it. A move's Undo restores any stitches, feed arrivals, and rack
+changes together. Practice and Knit pictures offer Shuffle. Knit shuffles keep sewn colors, feed
+groups, and the rack intact and use a solvable arrangement of the loops still on the loom.
+
+Clearing Journey Stage 48 opens a collection of 240 fixed layouts in ten pages. Each board is
+solver-checked, can be replayed, and has a saved completion mark. The layouts are built from ten
+design profiles with different capacities, color counts, feed and stitch-order rules.
 
 `applyCommand` (`src/session.js`) is the only entry point. Per move: dedupe by command id → `applyMove`
 → on rejection, log an `invalid` command and return the reason → on success, push the pre-move state to
@@ -420,8 +438,8 @@ titles, achievements and captions — is English data translated at display time
 ## 12. StarHermit integration
 
 `starhermit.txt`: `name`, `description`, `owner`, `server=score-script.js`, `cover=cover.jpg`,
-`launch=index.html`, the engine pin (`engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.55.0`,
-`engine.minor=55`), `engine.capabilities=platform,storage,clipboard`, one `control.<action>` line per keyboard
+`launch=index.html`, the engine pin (`engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.62.0`,
+`engine.minor=62`), `engine.capabilities=platform,storage,clipboard`, one `control.<action>` line per keyboard
 action (left, right, up, down, confirm, cancel, undo, hint, pause, camera), their groups and gamepad
 defaults.
 
@@ -553,9 +571,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.55.0
+## Engine 1.62.0
 
-Browser play uses the StarHermit 1.55.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.62.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
@@ -565,4 +583,4 @@ Higher graphics tiers use native per-object motion blur for moving pieces and ef
 
 On engine 1.53.0 and later, browser play through WebGL 2 compiles a frame's shader programs together and holds that frame until they are linked, blends skinned meshes in one pass, reuses the window pass's depth, and uses a hardware WebGL 2 context when WebGPU's adapter is software.
 
-On engine 1.55.0 (host API minor 55), slow devices get the engine's resolution and quality budget at the lowest graphics levels.
+StarHermit Options offers Auto and Custom graphics. Auto uses measured GPU frame times on supported WebGPU devices and holds the current scale if reducing it fails to improve frame pacing. Custom can reduce shadows, ambient occlusion, bloom, color grading and anti-aliasing while keeping the selected art tier.

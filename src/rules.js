@@ -34,6 +34,7 @@ export function fnv1a(str) {
 // state = {
 //   pegs: number[][],   // bottom -> top color indices
 //   cap: number,        // max loops per peg
+//   capacities?: number[], // per-peg capacities on shaped looms
 //   colors: number,
 //   seed: number,
 //   moves: number,      // committed moves
@@ -49,6 +50,12 @@ export function createState(cfg) {
   return {
     pegs: cfg.pegs.map((p) => p.slice()),
     cap: cfg.cap | 0,
+    ...(cfg.capacities ? { capacities: cfg.capacities.slice() } : {}),
+    ...(cfg.knit ? { knit: {
+      stitched: [], order: cfg.knit.order?.slice() ?? null,
+      feed: (cfg.knit.feed ?? []).map(({ loops, cap }) => ({ loops: loops.slice(), cap })),
+      rackEnabled: !!cfg.knit.rack, rack: null, vacant: cfg.pegs.map(() => false),
+    } } : {}),
     colors: cfg.colors | 0,
     seed: cfg.seed >>> 0,
     moves: 0,
@@ -65,10 +72,27 @@ export function cloneState(s) {
   return {
     pegs: s.pegs.map((p) => p.slice()),
     cap: s.cap, colors: s.colors, seed: s.seed,
+    ...(s.capacities ? { capacities: s.capacities.slice() } : {}),
+    ...(s.knit ? { knit: {
+      stitched: s.knit.stitched.slice(), order: s.knit.order?.slice() ?? null,
+      feed: s.knit.feed.map(({ loops, cap }) => ({ loops: loops.slice(), cap })),
+      rackEnabled: s.knit.rackEnabled,
+      rack: s.knit.rack ? { loops: s.knit.rack.loops.slice(), cap: s.knit.rack.cap } : null,
+      vacant: s.knit.vacant.slice(),
+    } } : {}),
     moves: s.moves, invalid: s.invalid, undos: s.undos,
     tick: s.tick, status: s.status, terminal: s.terminal,
     moveLimit: s.moveLimit,
+    ...(s.shuffles ? { shuffles: s.shuffles } : {}),
   };
+}
+
+export function pegCapacity(state, peg) { return state.capacities?.[peg] ?? state.cap; }
+export function occupied(state, peg) { return !state.knit?.vacant[peg]; }
+export function waitingForOrder(state, peg) {
+  const knit = state.knit, loops = state.pegs[peg];
+  return !!knit?.order && !!loops?.length && loops.length === pegCapacity(state, peg)
+    && loops[0] !== knit.order[knit.stitched.length] && loops.every((color) => color === loops[0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -91,10 +115,11 @@ export function moveReason(state, from, to) {
   if (!Number.isInteger(from) || !Number.isInteger(to)) return 'bad-peg';
   if (from < 0 || to < 0 || from >= state.pegs.length || to >= state.pegs.length) return 'bad-peg';
   if (from === to) return 'same-peg';
+  if (!occupied(state, from) || !occupied(state, to)) return 'vacant-peg';
   const src = state.pegs[from];
   if (src.length === 0) return 'empty-source';
   const dst = state.pegs[to];
-  if (dst.length >= state.cap) return 'no-space';
+  if (dst.length >= pegCapacity(state, to)) return 'no-space';
   const g = topGroup(state, from);
   if (dst.length > 0 && dst[dst.length - 1] !== g.color) return 'color-mismatch';
   return null;
@@ -105,8 +130,9 @@ export function canMove(state, from, to) { return moveReason(state, from, to) ==
 // How many loops a move would transfer (whole fitting group, order preserved).
 export function moveCount(state, from, to) {
   const g = topGroup(state, from);
-  if (!g) return 0;
-  const free = state.cap - state.pegs[to].length;
+  const dst = state.pegs[to];
+  if (!g || !dst) return 0;
+  const free = pegCapacity(state, to) - dst.length;
   return Math.min(g.size, Math.max(0, free));
 }
 
@@ -125,8 +151,10 @@ export function legalActions(state) {
 // Pointless-move filter used by hints: moving a whole uniform peg onto an
 // empty peg changes nothing strategic.
 function isPointless(state, from, to) {
+  if (state.knit) return false;
   const src = state.pegs[from];
   if (state.pegs[to].length !== 0) return false;
+  if (pegCapacity(state, from) !== pegCapacity(state, to)) return false;
   if (src.length !== moveCount(state, from, to)) return false;
   for (let i = 1; i < src.length; i++) if (src[i] !== src[0]) return false;
   return true;
@@ -150,9 +178,129 @@ export function applyMove(state, from, to) {
   for (const c of group) s.pegs[to].push(c);
   s.moves++;
   s.tick++;
+  const effects = collectStitches(s);
+  settle(s);
+  return { state: s, ok: true, moved: n, effects };
+}
+
+function fitPeg(state, peg, piece) {
+  if (!state.capacities && piece.cap !== state.cap) state.capacities = state.pegs.map(() => state.cap);
+  if (state.capacities) state.capacities[peg] = piece.cap;
+  state.pegs[peg] = piece.loops;
+  state.knit.vacant[peg] = false;
+}
+
+function collectStitches(state) {
+  const { knit } = state;
+  const effects = [];
+  if (!knit) return effects;
+  // A full peg in the wrong order waits on the loom. When its turn comes, it can leave immediately.
+  for (;;) {
+    const next = knit.order?.[knit.stitched.length];
+    const slot = state.pegs.findIndex((peg, i) => occupied(state, i) && peg.length === pegCapacity(state, i)
+      && !knit.stitched.includes(peg[0]) && (!knit.order || peg[0] === next) && peg.every((color) => color === peg[0])
+      && !state.pegs.some((other, j) => j !== i && other.includes(peg[0]))
+      && !knit.rack?.loops.includes(peg[0]) && !knit.feed.some(({ loops }) => loops.includes(peg[0])));
+    if (slot < 0) break;
+    const color = state.pegs[slot][0], count = state.pegs[slot].length;
+    knit.stitched.push(color);
+    state.pegs[slot] = [];
+    knit.vacant[slot] = true;
+    const incoming = knit.feed.shift();
+    if (incoming) fitPeg(state, slot, incoming);
+    effects.push({ slot, color, count, fed: !!incoming });
+  }
+  return effects;
+}
+
+export function canStorePeg(state, peg) {
+  const loops = state.pegs[peg];
+  return Number.isInteger(peg) && state.status === 'active' && !!state.knit?.rackEnabled && !state.knit.rack && occupied(state, peg)
+    && !!loops?.length && loops.length < pegCapacity(state, peg);
+}
+
+export function canMountPeg(state, peg) {
+  return Number.isInteger(peg) && state.status === 'active' && !!state.knit?.rack && state.pegs[peg]?.length === 0;
+}
+
+export function applyRack(state, action, peg) {
+  if (!(action === 'rack-store' ? canStorePeg(state, peg) : action === 'rack-mount' && canMountPeg(state, peg))) {
+    return { ok: false, reason: 'rack-unavailable', state };
+  }
+  const s = cloneState(state);
+  if (action === 'rack-store') {
+    s.knit.rack = { loops: s.pegs[peg], cap: pegCapacity(s, peg) };
+    s.pegs[peg] = [];
+    s.knit.vacant[peg] = true;
+  } else {
+    fitPeg(s, peg, s.knit.rack);
+    s.knit.rack = null;
+  }
+  s.moves++;
+  s.tick++;
+  settle(s);
+  return { ok: true, state: s, effects: [] };
+}
+
+/** Rebuild colored runs from the exact inventory. Each cycle can be untangled with one free peg. */
+export function applyShuffle(state) {
+  if (state.status !== 'active') return { ok: false, reason: 'shuffle-unavailable', state };
+  if (state.knit) return shuffleKnit(state);
+  if (state.capacities || state.colors < 2 || state.pegs.length <= state.colors || state.cap < 2) {
+    return { ok: false, reason: 'shuffle-unavailable', state };
+  }
+  const counts = Array(state.colors).fill(0);
+  for (const peg of state.pegs) for (const color of peg) counts[color]++;
+  if (counts.some((count) => count !== state.cap)) return { ok: false, reason: 'shuffle-unavailable', state };
+  const seed = fnv1a([state.seed, state.moves, state.shuffles ?? 0, ...state.pegs.map(encodePeg)].join('/'));
+  const rng = mulberry32(seed);
+  const prior = state.pegs.map(encodePeg).join('|');
+  for (let attempt = 0; attempt < 16; attempt++) {
+    const colors = permute(counts.map((_n, i) => i), rng);
+    const slots = permute(state.pegs.map((_p, i) => i), rng);
+    const pegs = state.pegs.map(() => []);
+    const swap = 1 + Math.floor(rng() * (state.cap - 1));
+    const pairStart = colors.length % 2 === 0 ? 0 : 3;
+    for (let i = 0; i < colors.length; i++) {
+      const neighbor = i < pairStart ? (i + 1) % pairStart : pairStart + ((i - pairStart) ^ 1);
+      pegs[slots[i]] = Array(state.cap - swap).fill(colors[i]).concat(Array(swap).fill(colors[neighbor]));
+    }
+    if (pegs.map(encodePeg).join('|') === prior) continue;
+    const s = cloneState(state);
+    s.pegs = pegs;
+    s.shuffles = (s.shuffles ?? 0) + 1;
+    s.tick++;
+    return { ok: true, state: s, effects: [] };
+  }
+  return { ok: false, reason: 'shuffle-unavailable', state };
+}
+function shuffleKnit(state) {
+  const inventory = state.pegs.flat();
+  if (new Set(inventory).size < 2) return { ok: false, reason: 'shuffle-unavailable', state };
+  const rng = mulberry32(fnv1a([hashState(state), ...inventory].join('/')));
+  const original = knitKey(state);
+  for (let i = 0; i < 8; i++) {
+    const s = cloneState(state);
+    const mixed = permute(inventory.slice(), rng);
+    s.pegs = s.pegs.map((peg) => mixed.splice(0, peg.length));
+    if (knitKey(s) === original || !solveKnit(s, 320)) continue;
+    s.shuffles = (s.shuffles ?? 0) + 1;
+    s.tick++;
+    return { ok: true, state: s, effects: [] };
+  }
+  return { ok: false, reason: 'shuffle-unavailable', state };
+}
+function permute(values, rng) {
+  for (let i = values.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [values[i], values[j]] = [values[j], values[i]];
+  }
+  return values;
+}
+
+function settle(s) {
   const t = terminalReason(s);
   if (t) { s.status = t === 'solved' ? 'won' : 'lost'; s.terminal = t; }
-  return { state: s, ok: true, moved: n };
 }
 
 export function applyInvalid(state) {
@@ -164,6 +312,8 @@ export function applyInvalid(state) {
 
 // Terminal-state reason: 'solved' | 'move-limit' | null.
 export function terminalReason(state) {
+  if (state.knit) return state.knit.stitched.length === state.colors && !state.knit.feed.length && !state.knit.rack
+    && state.pegs.every((peg) => peg.length === 0) ? 'solved' : checkLimit(state);
   for (const p of state.pegs) {
     if (p.length === 0) continue;
     for (let i = 1; i < p.length; i++) if (p[i] !== p[0]) return checkLimit(state);
@@ -185,11 +335,11 @@ export function isTerminal(state) { return state.status !== 'active'; }
 
 export function scoreComponents(state, par, elapsedMs) {
   const solved = state.status === 'won';
-  const uniform = state.pegs.filter((p) => p.length > 1 && p.every((c) => c === p[0])).length;
+  const uniform = state.knit?.stitched.length ?? state.pegs.filter((p) => p.length > 1 && p.every((c) => c === p[0])).length;
   const completion = solved ? 1000 : uniform * 100;
   const p = par > 0 ? par : 1;
   const efficiency = solved ? Math.max(0, (Math.ceil(p * 1.5) - state.moves)) * 25 : 0;
-  const mastery = solved && state.undos === 0 ? 250 : 0;
+  const mastery = solved && state.undos === 0 && !state.shuffles ? 250 : 0;
   const invalidPenalty = -15 * state.invalid;
   const total = Math.max(0, completion + efficiency + mastery + invalidPenalty);
   return { completion, efficiency, mastery, invalidPenalty, total, solved, moves: state.moves, par, elapsedMs: elapsedMs | 0 };
@@ -212,7 +362,14 @@ export function hashState(state) {
   let h = 2166136261 >>> 0;
   const mix = (v) => { h ^= v & 0xff; h = Math.imul(h, 16777619); };
   mix(state.cap); mix(state.colors); mix(state.moves); mix(state.invalid);
+  if (state.capacities) { mix(73); for (const cap of state.capacities) mix(cap); }
   for (const p of state.pegs) { mix(59); for (const c of p) mix(c + 1); }
+  if (state.shuffles) { mix(95); mix(state.shuffles); }
+  if (state.knit) {
+    const { stitched, order, feed, rack, rackEnabled, vacant } = state.knit;
+    const meta = JSON.stringify([stitched, order, feed, rack, rackEnabled, vacant]);
+    mix(89); for (let i = 0; i < meta.length; i++) mix(meta.charCodeAt(i));
+  }
   return h >>> 0;
 }
 
@@ -231,8 +388,9 @@ export function deserialize(obj) {
 
 function encodePeg(p) { return p.join(','); }
 
-function canonicalKey(pegs) {
-  return pegs.map(encodePeg).sort().join('|');
+function canonicalKey(pegs, capacities) {
+  const keys = capacities ? pegs.map((peg, i) => `${capacities[i]}:${encodePeg(peg)}`) : pegs.map(encodePeg);
+  return keys.sort().join('|');
 }
 
 function isUniformSet(pegs) {
@@ -246,9 +404,11 @@ function isUniformSet(pegs) {
 // count to a solved board, or null when unsolvable within the budget.
 export function solve(startPegs, cap, budget) {
   const maxStates = budget || 300000;
+  const capacities = Array.isArray(cap) ? cap : undefined;
+  const maxCap = capacities ? Math.max(...capacities) : cap;
   const start = startPegs.map((p) => p.slice());
   if (isUniformSet(start)) return 0;
-  const seen = new Set([canonicalKey(start)]);
+  const seen = new Set([canonicalKey(start, capacities)]);
   let frontier = [start];
   let depth = 0;
   let explored = 1;
@@ -256,19 +416,20 @@ export function solve(startPegs, cap, budget) {
     depth++;
     const next = [];
     for (const pegs of frontier) {
+      const st = { pegs, cap: maxCap, capacities, status: 'active' };
       for (let i = 0; i < pegs.length; i++) {
         if (pegs[i].length === 0) continue;
-        const st = { pegs, cap, status: 'active' };
+        const g = topGroup(st, i);
         for (let j = 0; j < pegs.length; j++) {
-          if (i === j || pegs[j].length >= cap) continue;
-          const g = topGroup(st, i);
+          const free = pegCapacity(st, j) - pegs[j].length;
+          if (i === j || free <= 0) continue;
           if (pegs[j].length > 0 && pegs[j][pegs[j].length - 1] !== g.color) continue;
           if (isPointless(st, i, j)) continue;
-          const n = Math.min(g.size, cap - pegs[j].length);
+          const n = Math.min(g.size, free);
           const np = pegs.map((p) => p.slice());
           const grp = np[i].splice(np[i].length - n, n);
           for (const c of grp) np[j].push(c);
-          const key = canonicalKey(np);
+          const key = canonicalKey(np, capacities);
           if (seen.has(key)) continue;
           if (isUniformSet(np)) return depth;
           seen.add(key);
@@ -278,6 +439,39 @@ export function solve(startPegs, cap, budget) {
       }
     }
     frontier = next;
+  }
+  return null;
+}
+
+function knitKey(state) {
+  const { stitched, feed, rack, vacant } = state.knit;
+  const slots = state.pegs.map((p, i) => `${pegCapacity(state, i)}:${+vacant[i]}:${encodePeg(p)}`).sort();
+  return JSON.stringify([slots, state.knit.order ? stitched : stitched.slice().sort(), feed, rack]);
+}
+
+/** Search the same transitions that play uses, including returns from the side rack. */
+export function solveKnit(state, budget = 12000) {
+  if (state.status === 'won') return { moves: 0, first: null };
+  const seen = new Set([knitKey(state)]);
+  const queue = [{ state, moves: 0, first: null }];
+  for (let i = 0; i < queue.length && seen.size <= budget; i++) {
+    const node = queue[i];
+    const actions = legalActions(node.state).map(({ from, to }) => ({ type: 'move', from, to }));
+    for (let peg = 0; peg < node.state.pegs.length; peg++) {
+      if (canStorePeg(node.state, peg)) actions.push({ type: 'rack-store', peg });
+      if (canMountPeg(node.state, peg)) actions.push({ type: 'rack-mount', peg });
+    }
+    for (const action of actions) {
+      const result = action.type === 'move' ? applyMove(node.state, action.from, action.to) : applyRack(node.state, action.type, action.peg);
+      const next = result.state;
+      const first = node.first || action;
+      if (next.status === 'won') return { moves: node.moves + 1, first };
+      if (next.status !== 'active') continue;
+      const key = knitKey(next);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      queue.push({ state: next, moves: node.moves + 1, first });
+    }
   }
   return null;
 }
@@ -319,6 +513,7 @@ export function generateBoard(seed, colors, cap, emptyPegs) {
 // ---------------------------------------------------------------------------
 
 export function hint(state) {
+  if (state.knit) return solveKnit(state, 1600)?.first ?? null;
   const acts = legalActions(state).filter((a) => !isPointless(state, a.from, a.to));
   if (acts.length === 0) return null;
   let best = null;
@@ -332,14 +527,14 @@ export function hint(state) {
     }
     const dst = state.pegs[a.to];
     if (dst.length > 0) sc += 4; // stacking onto a match
-    if (dst.length > 0 && dst.every((c) => c === dst[0]) && dst.length + moveCount(state, a.from, a.to) === state.cap) sc += 12;
+    if (dst.length > 0 && dst.every((c) => c === dst[0]) && dst.length + moveCount(state, a.from, a.to) === pegCapacity(state, a.to)) sc += 12;
     if (sc > bestScore) { bestScore = sc; best = a; }
   }
   return best;
 }
 
 export default {
-  RULES_VERSION, CAP_DEFAULT, mulberry32, fnv1a, createState, cloneState,
+  RULES_VERSION, CAP_DEFAULT, mulberry32, fnv1a, createState, cloneState, pegCapacity,
   topGroup, moveReason, canMove, moveCount, legalActions, applyMove, applyInvalid,
   terminalReason, isTerminal, scoreComponents, compareResults,
   hashState, serialize, deserialize, solve, generateBoard, hint,

@@ -4,7 +4,7 @@
 // audio captions (native/audio.ts CAPTIONS).
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { COLOR_NAMES, LESSONS, CHALLENGES } from '../src/content.js';
+import { COLOR_NAMES, LESSONS, CHALLENGES, KNIT_INTRO } from '../src/content.js';
 import { ACHIEVEMENTS } from '../src/session.js';
 
 const ROOT = new URL('..', import.meta.url).pathname;
@@ -30,6 +30,7 @@ export function contentKeys() {
   add(...COLOR_NAMES, 'Daily Loom', 'Score Chase');
   for (const l of LESSONS) { add(l.title, l.text); for (const st of l.steps || []) add(st.prompt); }
   for (const c of CHALLENGES) add(c.title, c.text);
+  for (const c of KNIT_INTRO) add(c.title, c.text);
   for (const a of ACHIEVEMENTS) add(a.name);
   const audio = readFileSync(join(ROOT, 'native/audio.ts'), 'utf8');
   const caps = audio.slice(audio.indexOf('const CAPTIONS'), audio.indexOf('};', audio.indexOf('const CAPTIONS')));
