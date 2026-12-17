@@ -127,7 +127,7 @@
     "favicon.png.ktx2": {"sha256": "af7e4d3ca370ee9560e7922337459f09a79000c8f75a65ba66b6890ccfd8c4fd", "size": 87776},
     "icon.png": {"sha256": "fbde93f671d00e01e9bf663157267b22ecc3ec9c1189772ca4860903a0280b87", "size": 6423},
     "icon.png.ktx2": {"sha256": "af7e4d3ca370ee9560e7922337459f09a79000c8f75a65ba66b6890ccfd8c4fd", "size": 87776},
-    "index.html": {"sha256": "3a9c6c67b348e8678d5223958c1c3c1657794b9bd60e5ac2b600c82c102b587c", "size": 1777},
+    "index.html": {"sha256": "41d781368b443c4d5ae3ca67ca5bc143e5975c96f2d93a07c9af9f5d33e1a04c", "size": 1777},
     "native/audio.ts": {"sha256": "4c415df081d535e0c39ca125bfbd10d7682d49541326c7b4a7d20aec6aa67c41", "size": 7810},
     "native/cursor.ts": {"sha256": "faf184378abafdf9672a715366a03f7d16cc844550dc069d211ac3618420f644", "size": 988},
     "native/game.ts": {"sha256": "00f91bd6db4e42209dd84afde9f34502a87fc7e085d8215478467d71c936989b", "size": 5657},
@@ -140,7 +140,7 @@
     "native/render.ts": {"sha256": "3ebd649a046854e93718e8db61ccdbbb8574fcb5139e6cc1a2ee7e8b70aae864", "size": 38498},
     "native/screens.ts": {"sha256": "b1ffdb5c870ae738f2304afe08bc7916cf83a7fddf2dd6ef933540ce709e010f", "size": 41538},
     "native/style.ts": {"sha256": "38ce24a61a484f7a46160bef4bb6102b46dd03c735ef26912fbc3f2c50ad7270", "size": 2876},
-    "publication.json": {"sha256": "b4a74f4c4af6effdd64519052dd120d942ac846fa15aea525166948da664b1c6", "size": 4274},
+    "publication.json": {"sha256": "cde15dea2b090427f814f6b74cd69620ec52400484c9f9b66f9b2cfdeba89842", "size": 4345},
     "score-script.js": {"sha256": "4133359e8234cac920651c89f79485aa401cdca970720662e50150de4431f600", "size": 2487},
     "sfx/achievement-unlock.opus": {"sha256": "a3addc44f66290bbb1c530e5af3ddc6ae2bb478190c5975ebc1446f117c9dd02", "size": 28357},
     "sfx/hint-chime.opus": {"sha256": "543aedf7c53a58f987532a25652cc71c1b7c1176d14ee8058c2f1e4c9a954214", "size": 20573},
@@ -162,7 +162,7 @@
     "src/rules.js": {"sha256": "c7fad33df59085e8346ffdb0bf117c98e101aa9e8e789d9a730ea76a1194e0e6", "size": 22146},
     "src/save.js": {"sha256": "420e1010d0738533459fe05d21cc72b301083b5de5b18ac53f0fc198a3c09975", "size": 3072},
     "src/session.js": {"sha256": "ace8cb52e47892dc13b03bfc4aa965cbfd61e85b570f431974e50d64b1a9c839", "size": 20162},
-    "starhermit.txt": {"sha256": "de39ac0e423c17eecc783e63e19504001d2cc79844aa4cc98a0f914687436db7", "size": 2270}
+    "starhermit.txt": {"sha256": "9ff6a15a49756a28f94336369f7dd553006ec0c9b3101a2c238ec670a7c49bd7", "size": 2270}
   },
   "excluded": ["LICENSE.md", "assets/localization/common.json", "assets/strings.json", "coverart.png", "node_modules/", "package-lock.json", "package.json", "server.js", "sfx/manifest.json", "sfx/manifest.md", "sfx/manifest.txt", "spec.md", "tests/", "todo.md", "tools/", "tsconfig.json"],
   "format": 1
