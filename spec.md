@@ -15,7 +15,7 @@ matching colour or an empty peg, and keep going until every brass peg holds one 
 | Genre | Single-player ordering / sorting puzzle (stack-transfer family) |
 | Players | 1, with asynchronous score comparison |
 | Session | 40 s (Learn lesson) to ~4 min (difficulty 10 Practice board); one Journey stage ≈ 1–2 min |
-| Platforms | StarHermit engine 1.71.0 (host API 1.70, `engine.minor=70`): natively in the StarHermit client (Windows, Linux) and in browsers through the engine's web runtime; portrait and landscape; keyboard, mouse, touch, gamepad |
+| Platforms | StarHermit engine 1.72.0 (host API 1.71, `engine.minor=71`): natively in the StarHermit client (Windows, Linux) and in browsers through the engine's web runtime; portrait and landscape; keyboard, mouse, touch, gamepad |
 | Rendering | `starhermit:scene` (three.js r185 conventions) with the engine's post effects; the menus, HUD and the accessible peg mirror on `starhermit:ui` |
 | Build | A script game: `engine.entry=native/main.ts` (TypeScript, type-checked with `tsc`), no bundler; `npm run package` writes the web loader `index.html` and the file index `starhermit-files.json` |
 
@@ -23,7 +23,7 @@ matching colour or an empty peg, and keep going until every brass peg holds one 
 
 | Path | Owns |
 |---|---|
-| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, engine pin (1.71.0, minor 70), capabilities (platform, storage, clipboard), `control.*` keys, `engine.group.*`, `engine.gamepad.*` |
+| `starhermit.txt` | Manifest: name, owner, `server=score-script.js`, cover, engine pin (1.72.0, minor 71), capabilities (platform, storage, clipboard), `control.*` keys, `engine.group.*`, `engine.gamepad.*` |
 | `native/main.ts` | Entry module: app state machine, screen routing, round lifecycle (lift, drop, refusals, undo, hint, Learn step gate, Swift Shuttle timer), achievements and local boards, score posting, input (actions, pointer/touch on the 3D pegs), fixed-step clock, lifecycle |
 | `native/screens.ts` | Every screen on `starhermit:ui`: backdrop, title, modes, setup, play (HUD, rails / drawers, peg mirror, tray), pause, settings, results, help, caption line, toast; the responsive layouts |
 | `native/render.ts` | The atelier on `starhermit:scene`: table, mat, spools, strands, pegs, loops, stitch markers, ground rings, sparks, dust, lamp shimmer, tweens, shake, parallax, camera fit, peg picking, per-level look |
@@ -438,8 +438,8 @@ titles, achievements and captions — is English data translated at display time
 ## 12. StarHermit integration
 
 `starhermit.txt`: `name`, `description`, `owner`, `server=score-script.js`, `cover=cover.jpg`,
-`launch=index.html`, the engine pin (`engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.71.0`,
-`engine.minor=70`), `engine.capabilities=platform,storage,clipboard`, one `control.<action>` line per keyboard
+`launch=index.html`, the engine pin (`engine.api=1`, `engine.entry=native/main.ts`, `engine.version=1.72.0`,
+`engine.minor=71`), `engine.capabilities=platform,storage,clipboard`, one `control.<action>` line per keyboard
 action (left, right, up, down, confirm, cancel, undo, hint, pause, camera), their groups and gamepad
 defaults.
 
@@ -571,9 +571,9 @@ The string tables include complete regional variants for `fr-BE`, `de-BE`, `en-S
 
 <!-- regional-localization:end -->
 
-## Engine 1.71.0
+## Engine 1.72.0
 
-Browser play uses the StarHermit 1.71.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
+Browser play uses the StarHermit 1.72.0 web runtime on WebGPU, or WebGL 2 where WebGPU is missing. Automatic ray-traced shadows are enabled on supported Vulkan devices, with mapped-shadow fallbacks elsewhere. Packaging creates block-compressed runtime textures and compressed glTF copies, retaining original image fallbacks.
 
 The help screen replays through retained native UI while its contents, options, layout and key bindings are unchanged.
 
